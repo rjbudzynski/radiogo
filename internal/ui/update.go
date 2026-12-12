@@ -84,6 +84,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.nowPlaying = nil
 		m.trackTitle = ""
 		m.paused = false
+		if msg.err != nil {
+			m.playErr = fmt.Errorf("playback stopped: %w", msg.err)
+		}
 		return m, nil
 
 	case favSaveErrMsg:
@@ -408,6 +411,7 @@ func (m *Model) playSelected() tea.Cmd {
 	m.nowPlaying = &station
 	m.trackTitle = ""
 	m.paused = false
+	m.playErr = nil // a fresh start clears the previous failure
 	m.recordHistory(time.Now(), station.Name, "")
 
 	err := m.player.Play(
@@ -423,17 +427,17 @@ func (m *Model) playSelected() tea.Cmd {
 				prog.Send(pauseStateMsg{paused: pm.Paused})
 			}
 		},
-		func(_ radio.PlayerStoppedMsg) {
+		func(sm radio.PlayerStoppedMsg) {
 			if prog != nil {
-				prog.Send(playerStoppedMsg{})
+				prog.Send(playerStoppedMsg{err: sm.Err})
 			}
 		},
 	)
 	if err != nil {
 		if isExecNotFound(err) {
-			m.browseErr = fmt.Errorf("mpv is required for playback but was not found in PATH")
+			m.playErr = fmt.Errorf("mpv is required for playback but was not found in PATH")
 		} else {
-			m.browseErr = err
+			m.playErr = err
 		}
 		m.nowPlaying = nil
 		return nil

@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"errors"
+	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -25,10 +27,10 @@ func (s *playerSpy) Play(station radio.Station, volume int, onMeta radio.MetaCal
 	return nil
 }
 
-func (s *playerSpy) Pause()                               { s.pauseCalled = true }
-func (s *playerSpy) SetVolume(vol int)                     { s.setVolumeCalls = append(s.setVolumeCalls, vol) }
-func (s *playerSpy) Stop()                                 { s.stopCalled = true }
-func (s *playerSpy) IsRunning() bool                       { return s.running }
+func (s *playerSpy) Pause()            { s.pauseCalled = true }
+func (s *playerSpy) SetVolume(vol int) { s.setVolumeCalls = append(s.setVolumeCalls, vol) }
+func (s *playerSpy) Stop()             { s.stopCalled = true }
+func (s *playerSpy) IsRunning() bool   { return s.running }
 
 // spyModel creates a Model with a playerSpy and a single station selected in Browse.
 func spyModel() (Model, *playerSpy) {
@@ -211,5 +213,55 @@ func TestPause_NoCallWhenNotRunning(t *testing.T) {
 
 	if spy.pauseCalled {
 		t.Fatal("Pause() was called even though player is not running")
+	}
+}
+
+// --- mpv exit reporting ---
+
+// A stream that dies on its own must say why: the exit error used to be
+// dropped by the callback and the "Now playing" panel just vanished.
+func TestPlayerStoppedMsg_RecordsPlaybackError(t *testing.T) {
+	m, _ := spyModel()
+	m.nowPlaying = &m.browseStations[0]
+
+	updated, _ := m.Update(playerStoppedMsg{err: errors.New("stream died")})
+	got := updated.(Model)
+
+	if got.nowPlaying != nil {
+		t.Error("nowPlaying still set after mpv exited")
+	}
+	if got.playErr == nil {
+		t.Fatal("playback error was not recorded")
+	}
+	if v := got.View(); !strings.Contains(v, "playback stopped") {
+		t.Errorf("playback error is not shown:\n%s", v)
+	}
+}
+
+// A clean exit is not a failure and must not raise an error banner.
+func TestPlayerStoppedMsg_CleanExitIsNotAnError(t *testing.T) {
+	m, _ := spyModel()
+	m.nowPlaying = &m.browseStations[0]
+
+	updated, _ := m.Update(playerStoppedMsg{})
+	got := updated.(Model)
+
+	if got.playErr != nil {
+		t.Fatalf("clean exit reported as an error: %v", got.playErr)
+	}
+	if got.nowPlaying != nil {
+		t.Error("nowPlaying still set after mpv exited")
+	}
+}
+
+// Starting a new station clears the previous failure.
+func TestPlaySelected_ClearsPlaybackError(t *testing.T) {
+	m, _ := spyModel()
+	m.playErr = errors.New("previous failure")
+
+	m.playSelected()
+
+	if m.playErr != nil {
+		t.Fatalf("playErr = %v, want cleared on a fresh play", m.playErr)
 	}
 }

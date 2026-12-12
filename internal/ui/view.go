@@ -531,22 +531,13 @@ func infoRow(label, value string) string {
 func (m Model) renderStatusBar(width int) string {
 	// Prioritise error messages over playback status.
 	if m.stateErr != nil {
-		msg := truncate("⚠  could not save state: "+m.stateErr.Error(), width-2)
-		content := styleErr.Render(msg)
-		pad := width - lipgloss.Width(content)
-		if pad > 0 {
-			content += strings.Repeat(" ", pad)
-		}
-		return styleStatusBar.Width(width).Render(content)
+		return errorBar(width, "could not save state: ", m.stateErr)
 	}
 	if m.saveErr != nil {
-		msg := truncate("⚠  could not save favorites: "+m.saveErr.Error(), width-2)
-		content := styleErr.Render(msg)
-		pad := width - lipgloss.Width(content)
-		if pad > 0 {
-			content += strings.Repeat(" ", pad)
-		}
-		return styleStatusBar.Width(width).Render(content)
+		return errorBar(width, "could not save favorites: ", m.saveErr)
+	}
+	if m.playErr != nil {
+		return errorBar(width, "", m.playErr)
 	}
 
 	var parts []string
@@ -575,6 +566,15 @@ func (m Model) renderStatusBar(width int) string {
 
 	pad := width - lipgloss.Width(content)
 	if pad > 0 {
+		content += strings.Repeat(" ", pad)
+	}
+	return styleStatusBar.Width(width).Render(content)
+}
+
+// errorBar renders a full-width status line carrying an error message.
+func errorBar(width int, prefix string, err error) string {
+	content := styleErr.Render(truncate("⚠  "+prefix+err.Error(), width-2))
+	if pad := width - lipgloss.Width(content); pad > 0 {
 		content += strings.Repeat(" ", pad)
 	}
 	return styleStatusBar.Width(width).Render(content)

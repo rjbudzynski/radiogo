@@ -111,7 +111,7 @@ type categoriesLoadedMsg struct {
 }
 type metaUpdateMsg struct{ title string }
 type pauseStateMsg struct{ paused bool }
-type playerStoppedMsg struct{}
+type playerStoppedMsg struct{ err error }
 type favSaveErrMsg struct{ err error }
 type stateSavedMsg struct{}
 type stateSaveErrMsg struct{ err error }
@@ -176,6 +176,7 @@ type Model struct {
 	favLoadErr error // non-fatal: shown on Favorites tab
 	saveErr    error // non-fatal: shown as inline banner
 	stateErr   error // non-fatal: shown as inline banner
+	playErr    error // non-fatal: shown in the status bar when playback dies
 	spinner    spinner.Model
 	stateDirty bool // true if state needs persistence (debounced)
 }
