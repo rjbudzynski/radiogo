@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -323,21 +324,71 @@ func TestBrowseSearchOptions_CombinesNameAndCategory(t *testing.T) {
 	}
 }
 
-func TestRestoreBrowseSelection(t *testing.T) {
+// The selection saved in state.json must be picked up when the first browse
+// list arrives — this goes through Update, not the helper in isolation.
+func TestStationsLoadedMsg_RestoresPersistedSelection(t *testing.T) {
 	m := baseModel()
+	m.loading = true
 	m.restoredSelection = appstate.StationRef{
-		UUID: "b",
-		URL:  "http://b/stream",
+		UUID: "c",
+		URL:  "http://c/stream",
 	}
+
+	updated, cmd := m.Update(stationsLoadedMsg{stations: stationsOf("a", "b", "c"), gen: m.searchGen})
+	if cmd == nil {
+		t.Fatal("expected persistence command after loading stations")
+	}
+
+	got := updated.(Model)
+	if got.browseIndex != 2 {
+		t.Fatalf("browseIndex = %d, want 2 (the station saved in state)", got.browseIndex)
+	}
+	if !got.restoredSelection.IsZero() {
+		t.Fatalf("restoredSelection = %#v, want cleared once used", got.restoredSelection)
+	}
+}
+
+// A reload that reorders the list must keep the same station selected, not the
+// same row index. The old code read the "previous" selection out of the list it
+// had just replaced, which made this a no-op.
+func TestStationsLoadedMsg_FollowsStationAcrossReorder(t *testing.T) {
+	m := baseModel()
+	m.loading = false
 	m.browseStations = stationsOf("a", "b", "c")
+	m.browseIndex = 2 // "c" selected
 
-	m.restoreBrowseSelection()
+	updated, _ := m.Update(stationsLoadedMsg{stations: stationsOf("c", "a", "b"), gen: m.searchGen})
 
-	if m.browseIndex != 1 {
-		t.Fatalf("browseIndex = %d, want 1", m.browseIndex)
+	got := updated.(Model)
+	if name := got.browseStations[got.browseIndex].Name; name != "c" {
+		t.Fatalf("cursor landed on %q, want c (the previously selected station)", name)
 	}
-	if !m.restoredSelection.IsZero() {
-		t.Fatalf("restoredSelection = %#v, want cleared after restore", m.restoredSelection)
+}
+
+// A failure from a request that has since been superseded must not overwrite
+// the results of the newer one.
+func TestStationsErrMsg_IgnoresSupersededRequest(t *testing.T) {
+	m := baseModel()
+	m.loading = false
+	m.searchGen = 5
+	m.browseStations = stationsOf("fresh-a", "fresh-b")
+
+	updated, cmd := m.Update(stationsErrMsg{err: errors.New("old request timed out"), gen: 4})
+	if cmd != nil {
+		t.Fatal("expected no command for a superseded failure")
+	}
+	got := updated.(Model)
+	if got.browseErr != nil {
+		t.Fatalf("browseErr = %v, want nil (stale failure discarded)", got.browseErr)
+	}
+	if got.loading {
+		t.Fatal("stale failure must not clear the loading flag of the live request")
+	}
+
+	// The current generation still surfaces its own error.
+	updated2, _ := got.Update(stationsErrMsg{err: errors.New("boom"), gen: 5})
+	if updated2.(Model).browseErr == nil {
+		t.Fatal("expected the current generation's error to be shown")
 	}
 }
 
@@ -439,5 +490,36 @@ func TestNew_RestoresRecentHistory(t *testing.T) {
 	}
 	if m.recentHistory[0].TrackTitle != "So What" {
 		t.Fatalf("track = %q, want So What", m.recentHistory[0].TrackTitle)
+	}
+}
+
+// --- category mode has no station cursor ---
+
+func TestSelectedStation_NilInCategoryMode(t *testing.T) {
+	m := baseModel()
+	m.activeTab = tabBrowse
+	m.browseMode = browseModeTags
+	m.browseCategories = []radio.Category{{Name: "jazz"}, {Name: "rock"}}
+	m.browseStations = stationsOf("Unrelated A", "Unrelated B")
+	m.browseIndex = 1
+
+	if s := m.selectedStation(); s != nil {
+		t.Fatalf("selectedStation() = %q, want nil while a category list is shown", s.Name)
+	}
+	if ref := m.selectedStationRef(); !ref.IsZero() {
+		t.Fatalf("selectedStationRef() = %#v, want zero while a category list is shown", ref)
+	}
+}
+
+func TestListHitTest_CategoryMode(t *testing.T) {
+	m := baseModel()
+	m.loading = false
+	m.activeTab = tabBrowse
+	m.browseMode = browseModeCategories
+	m.browseCategories = categoryMenuCategories()
+	m.browseStations = stationsOf("Unrelated A", "Unrelated B", "Unrelated C")
+
+	if got := m.listHitTest(3); got != -1 {
+		t.Fatalf("listHitTest(3) = %d, want -1 (no station rows are rendered)", got)
 	}
 }

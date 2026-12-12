@@ -100,7 +100,10 @@ type stationsLoadedMsg struct {
 	stations []radio.Station
 	gen      int
 }
-type stationsErrMsg struct{ err error }
+type stationsErrMsg struct {
+	err error
+	gen int
+}
 type categoriesLoadedMsg struct {
 	categories []radio.Category
 	mode       BrowseMode
@@ -272,7 +275,7 @@ func (m *Model) reloadBrowseCmd(gen int) tea.Cmd {
 			stations, err = radio.SearchStationsWithOptions(m.browseSearchOptions(m.searchQuery))
 		}
 		if err != nil {
-			return stationsErrMsg{err}
+			return stationsErrMsg{err, gen}
 		}
 		return stationsLoadedMsg{stations, gen}
 	}
@@ -282,7 +285,7 @@ func loadTags(gen int) tea.Cmd {
 	return func() tea.Msg {
 		cats, err := radio.ListTags(config.DefaultLimit)
 		if err != nil {
-			return stationsErrMsg{err}
+			return stationsErrMsg{err, gen}
 		}
 		return categoriesLoadedMsg{cats, browseModeTags, gen}
 	}
@@ -292,7 +295,7 @@ func loadCountries(gen int) tea.Cmd {
 	return func() tea.Msg {
 		cats, err := radio.ListCountries()
 		if err != nil {
-			return stationsErrMsg{err}
+			return stationsErrMsg{err, gen}
 		}
 		return categoriesLoadedMsg{cats, browseModeCountries, gen}
 	}
@@ -302,7 +305,7 @@ func loadLanguages(gen int) tea.Cmd {
 	return func() tea.Msg {
 		cats, err := radio.ListLanguages()
 		if err != nil {
-			return stationsErrMsg{err}
+			return stationsErrMsg{err, gen}
 		}
 		return categoriesLoadedMsg{cats, browseModeLanguages, gen}
 	}
@@ -312,7 +315,7 @@ func loadCodecs(gen int) tea.Cmd {
 	return func() tea.Msg {
 		cats, err := radio.ListCodecs(config.DefaultLimit)
 		if err != nil {
-			return stationsErrMsg{err}
+			return stationsErrMsg{err, gen}
 		}
 		return categoriesLoadedMsg{cats, browseModeCodecs, gen}
 	}
@@ -343,11 +346,19 @@ func (m *Model) listHeaderLines() int {
 	return n
 }
 
+// hasStationCursor reports whether the current view has a station under the
+// cursor. Category lists (tags, countries, …) and the Help tab do not, so
+// actions that need a station — favouriting, playing, clicking a row, saving a
+// selection — must be no-ops there rather than reaching into a stale list.
+func (m *Model) hasStationCursor() bool {
+	return m.activeTab != tabHelp && !m.isCategoryMode()
+}
+
 // listHitTest maps a terminal Y coordinate to a station index in activeList,
 // or returns -1 if the coordinate is outside the visible station rows.
 // It mirrors the scroll-window calculation in renderListPane.
 func (m *Model) listHitTest(y int) int {
-	if m.activeTab == tabHelp || m.loading {
+	if m.loading || !m.hasStationCursor() {
 		return -1
 	}
 	list := m.activeList()
@@ -462,6 +473,9 @@ func (m *Model) setActiveIndex(i int) {
 }
 
 func (m *Model) selectedStation() *radio.Station {
+	if !m.hasStationCursor() {
+		return nil
+	}
 	list := m.activeList()
 	idx := m.activeIndex()
 	if idx < 0 || idx >= len(list) {
@@ -489,6 +503,9 @@ func (m *Model) stationForTab(tab int) *radio.Station {
 }
 
 func (m *Model) selectedStationRef() appstate.StationRef {
+	if !m.hasStationCursor() {
+		return appstate.StationRef{}
+	}
 	s := m.stationForTab(m.activeTab)
 	if s == nil {
 		return appstate.StationRef{}
@@ -536,10 +553,8 @@ func persistStateDelayed() tea.Cmd {
 	})
 }
 
-func (m *Model) restoreBrowseSelection() {
-	m.restoreBrowseSelectionWith(m.restoredSelection)
-}
-
+// restoreBrowseSelectionWith moves the cursor to ref in the current browse list
+// and clamps it to the list length. The persisted selection is consumed here.
 func (m *Model) restoreBrowseSelectionWith(ref appstate.StationRef) {
 	if !ref.IsZero() {
 		if idx := stationIndex(m.browseStations, ref); idx >= 0 {

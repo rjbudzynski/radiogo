@@ -28,17 +28,27 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.loading = false
 		m.browseErr = nil
+		// Resolve the station to keep selected *before* the list is replaced:
+		// the persisted selection from state.json wins on the first load of the
+		// session, otherwise follow the station the cursor was already on.
+		prev := m.restoredSelection
+		if prev.IsZero() {
+			prev = m.selectedStationRef()
+		}
 		m.browseStations = msg.stations
 		if m.searchQuery != "" || m.browseMode == browseModeResults {
 			m.browseIndex = 0
+			m.restoredSelection = appstate.StationRef{}
 		} else {
-			prev := m.selectedStationRef()
 			m.restoreBrowseSelectionWith(prev)
 		}
 		m.stateDirty = true
 		return m, persistStateDelayed()
 
 	case stationsErrMsg:
+		if msg.gen != m.searchGen {
+			return m, nil // failure of a superseded request
+		}
 		m.loading = false
 		m.browseErr = msg.err
 		if idx := stationIndex(m.favorites, m.restoredSelection); idx >= 0 {
@@ -157,6 +167,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	// Ctrl+C quits unconditionally — including while the search box has focus,
+	// where every other key belongs to the text input.
+	if msg.Type == tea.KeyCtrlC {
+		return m.quitNow()
+	}
+
 	// Search input mode — route most keys to the textinput.
 	if m.searching {
 		switch {
@@ -187,11 +203,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	switch {
 	case isKey(msg, keys.Quit):
-		if err := appstate.Save(m.stateSnapshot()); err != nil {
-			m.stateErr = err
-		}
-		m.player.Stop()
-		return m, tea.Quit
+		return m.quitNow()
 
 	case isKey(msg, keys.Tab):
 		m.activeTab = (m.activeTab + 1) % 3
@@ -278,6 +290,14 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			if prevMode == browseModeCategories {
 				m.browseCategories = categoryMenuCategories()
+				return m, nil
+			}
+			if prevMode == browseModeTop {
+				// The list still holds the last filtered page; refetch the
+				// top stations (or the current sort/search of them).
+				m.loading = true
+				m.searchGen++
+				return m, tea.Batch(m.persistStateCmd(), m.spinner.Tick, m.reloadBrowseCmd(m.searchGen))
 			}
 			return m, nil
 		}
@@ -324,7 +344,9 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case isKey(msg, keys.Search):
-		if m.activeTab == tabBrowse {
+		// Only a station list can be searched: in a category list the results
+		// would be fetched but never rendered (the pane still shows categories).
+		if m.activeTab == tabBrowse && !m.isCategoryMode() {
 			m.searching = true
 			m.searchInput.SetValue(m.searchQuery)
 			m.searchInput.Focus()
@@ -363,6 +385,15 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 
 	return m, nil
+}
+
+// quitNow persists the current state, stops playback and exits.
+func (m Model) quitNow() (tea.Model, tea.Cmd) {
+	if err := appstate.Save(m.stateSnapshot()); err != nil {
+		m.stateErr = err
+	}
+	m.player.Stop()
+	return m, tea.Quit
 }
 
 // playSelected starts playback of the currently highlighted station.
