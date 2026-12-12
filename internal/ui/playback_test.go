@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -236,6 +237,56 @@ func TestPlaySelected_SchedulesStateSave(t *testing.T) {
 	m, _ := spyModel()
 	if cmd := m.playSelected(); cmd == nil {
 		t.Fatal("playing a station did not schedule a state save")
+	}
+}
+
+// An empty icy-title means "no metadata", not "a track called nothing". It used
+// to wipe the title on screen and add a history row that the same-station
+// collapsing then hid, leaving the list stuck on one row.
+func TestMetaUpdateMsg_IgnoresEmptyTitle(t *testing.T) {
+	m, _ := spyModel()
+	m.nowPlaying = &m.browseStations[0]
+	m.trackTitle = "Previous Track"
+
+	updated, _ := m.Update(metaUpdateMsg{title: ""})
+	got := updated.(Model)
+	if got.trackTitle != "Previous Track" {
+		t.Errorf("trackTitle = %q, want it unchanged", got.trackTitle)
+	}
+	if n := len(got.recentHistory); n != 0 {
+		t.Errorf("history = %d entries, want none for an empty title", n)
+	}
+
+	updated, _ = got.Update(metaUpdateMsg{title: "   "})
+	if n := len(updated.(Model).recentHistory); n != 0 {
+		t.Errorf("whitespace title added %d entries, want none", n)
+	}
+}
+
+// One visit to a station is one row: the first title folds into the row the
+// play created rather than adding a second one.
+func TestMetaUpdateMsg_FoldsFirstTitleIntoVisit(t *testing.T) {
+	m, _ := spyModel()
+	name := m.browseStations[0].Name
+	m.nowPlaying = &m.browseStations[0]
+	m.recordHistory(time.Now(), name, "")
+
+	updated, _ := m.Update(metaUpdateMsg{title: "First - Song"})
+	got := updated.(Model)
+	if n := len(got.recentHistory); n != 1 {
+		t.Fatalf("history = %d entries after the first title, want 1", n)
+	}
+	if got.recentHistory[0].TrackTitle != "First - Song" {
+		t.Errorf("entry title = %q, want the folded title", got.recentHistory[0].TrackTitle)
+	}
+
+	updated, _ = got.Update(metaUpdateMsg{title: "Second - Song"})
+	got = updated.(Model)
+	if n := len(got.recentHistory); n != 2 {
+		t.Fatalf("history = %d entries after a second track, want 2", n)
+	}
+	if got.recentHistory[0].TrackTitle != "Second - Song" {
+		t.Errorf("newest entry = %q, want the new track", got.recentHistory[0].TrackTitle)
 	}
 }
 

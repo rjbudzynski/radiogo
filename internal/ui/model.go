@@ -648,3 +648,19 @@ func (m *Model) recordHistory(t time.Time, stationName, trackTitle string) {
 	}
 	m.stateDirty = true
 }
+
+// recordTrack records a track title for the playing station. The first title
+// of a visit folds into the row that starting the station created, so a visit is
+// one row instead of a bare station row plus a track row; later tracks prepend
+// their own row.
+func (m *Model) recordTrack(stationName, title string) {
+	if n := len(m.recentHistory); n > 0 {
+		newest := m.recentHistory[0]
+		if newest.StationName == stationName && newest.TrackTitle == "" {
+			m.recentHistory[0].TrackTitle = title
+			m.stateDirty = true
+			return
+		}
+	}
+	m.recordHistory(time.Now(), stationName, title)
+}

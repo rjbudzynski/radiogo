@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/charmbracelet/bubbles/key"
@@ -70,9 +71,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case metaUpdateMsg:
-		m.trackTitle = msg.title
+		// mpv reports an empty icy-title when a stream carries no metadata and
+		// between songs. Recording it wiped the title being shown and filled the
+		// history with entries that the same-station collapsing then hid — the
+		// net effect was a list stuck on a single row.
+		title := strings.TrimSpace(msg.title)
+		if title == "" {
+			return m, nil
+		}
+		m.trackTitle = title
 		if m.nowPlaying != nil {
-			m.recordHistory(time.Now(), m.nowPlaying.Name, msg.title)
+			m.recordTrack(m.nowPlaying.Name, title)
 		}
 		// Persist the new history entry: without this the list only ever
 		// reached disk via an unrelated navigation, so a session that ended
