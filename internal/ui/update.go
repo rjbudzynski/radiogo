@@ -74,7 +74,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.nowPlaying != nil {
 			m.recordHistory(time.Now(), m.nowPlaying.Name, msg.title)
 		}
-		return m, nil
+		// Persist the new history entry: without this the list only ever
+		// reached disk via an unrelated navigation, so a session that ended
+		// without a clean quit started again with an empty history.
+		return m, persistStateDelayed()
 
 	case pauseStateMsg:
 		m.paused = msg.paused
@@ -469,9 +472,9 @@ func (m *Model) playSelected() tea.Cmd {
 			m.playErr = err
 		}
 		m.nowPlaying = nil
-		return nil
 	}
-	return nil
+	// Persist the history entry this play just added.
+	return persistStateDelayed()
 }
 
 // isKey is a small helper to check a key binding.

@@ -216,6 +216,29 @@ func TestPause_NoCallWhenNotRunning(t *testing.T) {
 	}
 }
 
+// History used to reach disk only via an unrelated navigation, so a session
+// that ended without a clean quit restarted with an empty recently-played list.
+func TestMetaUpdateMsg_SchedulesStateSave(t *testing.T) {
+	m, _ := spyModel()
+	m.nowPlaying = &m.browseStations[0]
+
+	updated, cmd := m.Update(metaUpdateMsg{title: "Artist - Track"})
+	if cmd == nil {
+		t.Fatal("a metadata update did not schedule a state save")
+	}
+	if got := len(updated.(Model).recentHistory); got != 1 {
+		t.Fatalf("history = %d entries, want 1", got)
+	}
+}
+
+// Playing a station adds a history entry, which must be persisted too.
+func TestPlaySelected_SchedulesStateSave(t *testing.T) {
+	m, _ := spyModel()
+	if cmd := m.playSelected(); cmd == nil {
+		t.Fatal("playing a station did not schedule a state save")
+	}
+}
+
 // --- mpv exit reporting ---
 
 // A stream that dies on its own must say why: the exit error used to be
