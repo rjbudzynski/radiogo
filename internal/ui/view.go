@@ -19,16 +19,29 @@ func (m Model) View() string {
 	tabBarHeight := 1
 	innerHeight := totalHeight - statusBarHeight - tabBarHeight - 2 // border top+bottom
 
-	// Pane widths (left ~40%, right ~60%).
-	leftWidth := m.width * 40 / 100
-	rightWidth := m.width - leftWidth - 1 // -1 for separator gap
+	// Pane widths (left ~40%, right ~60%). lipgloss applies Width() to the
+	// content box and adds the border outside it, so knock the borders off
+	// here — otherwise the frame is three columns wider than the terminal and
+	// every pane line wraps.
+	leftWidth := max(m.width*40/100-2, 1)
+	rightWidth := max(m.width-m.width*40/100-3, 1)
 
 	tabBar := m.renderTabBar(m.width)
-	leftPane := m.renderListPane(leftWidth, innerHeight)
-	rightPane := m.renderInfoPane(rightWidth, innerHeight)
-	mainRow := lipgloss.JoinHorizontal(lipgloss.Top, leftPane, rightPane)
 	statusBar := m.renderStatusBar(m.width)
 	helpBar := m.renderHelpBar(m.width)
+
+	var mainRow string
+	if m.activeTab == tabHelp {
+		// The help page gets the full width: in the narrow list pane it wraps
+		// so heavily that most of it would be clipped away.
+		helpWidth := max(m.width-3, 1)
+		mainRow = renderPane(stylePane, helpWidth, innerHeight, renderHelpContent(helpWidth))
+	} else {
+		mainRow = lipgloss.JoinHorizontal(lipgloss.Top,
+			m.renderListPane(leftWidth, innerHeight),
+			m.renderInfoPane(rightWidth, innerHeight),
+		)
+	}
 
 	return lipgloss.JoinVertical(lipgloss.Left,
 		tabBar,
@@ -36,6 +49,42 @@ func (m Model) View() string {
 		statusBar,
 		helpBar,
 	)
+}
+
+// renderPane renders content inside a bordered pane whose content box is
+// width x height, clipped so the pane can never grow taller than its box.
+// lipgloss's Height() is only a minimum, so without the clip any pane taller
+// than the terminal pushes the status and help bars off the screen. Content is
+// wrapped to the box width first, because a wrapped line adds a row that the
+// clip — which counts newlines — would otherwise not see.
+func renderPane(style lipgloss.Style, width, height int, content string) string {
+	// A trailing newline would be rendered as an extra (blank) row, which the
+	// height budget does not count; drop it — Height() pads the box anyway.
+	trimmed := strings.TrimSuffix(content, "\n")
+	wrapped := lipgloss.NewStyle().Width(width).Render(trimmed)
+	return style.Width(width).Height(height).Render(clipLines(wrapped, height))
+}
+
+// blockRows reports how many rows content occupies once word-wrapped to width.
+func blockRows(content string, width int) int {
+	trimmed := strings.TrimSuffix(content, "\n")
+	return strings.Count(lipgloss.NewStyle().Width(width).Render(trimmed), "\n") + 1
+}
+
+// clipLines keeps at most max lines, replacing the last visible line with a
+// marker when content is dropped. It splits on newlines only, so ANSI escape
+// sequences inside a line are never cut.
+func clipLines(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	lines := strings.Split(strings.TrimSuffix(s, "\n"), "\n")
+	if len(lines) <= max {
+		return s
+	}
+	out := append([]string{}, lines[:max]...)
+	out[max-1] = styleHelp.Render("  … more")
+	return strings.Join(out, "\n")
 }
 
 // tabAtX returns the tab index (0=Browse, 1=Favorites, 2=Help) for a given
@@ -72,21 +121,16 @@ func (m Model) renderTabBar(width int) string {
 	return bar
 }
 
-// renderListPane renders the station list (or help content) on the left.
+// renderListPane renders the station list on the left.
 func (m Model) renderListPane(width, height int) string {
-	innerW := width - 2 // border
-
-	// Help tab — static content.
-	if m.activeTab == tabHelp {
-		return stylePane.Width(width).Height(height).Render(renderHelpContent(innerW))
-	}
+	innerW := width // width is already the pane's content box
 
 	var sb strings.Builder
 
 	// Loading spinner.
 	if m.loading {
 		sb.WriteString("\n  " + m.spinner.View() + " Loading stations…")
-		return stylePane.Width(width).Height(height).Render(sb.String())
+		return renderPane(stylePane, width, height, sb.String())
 	}
 
 	// Inline error banner — shown at top but does not hide the list.
@@ -167,7 +211,7 @@ func (m Model) renderListPane(width, height int) string {
 			sb.WriteString(searchLine + "\n")
 		}
 		content := sb.String() + "\n  " + styleHelp.Render(msg)
-		return stylePaneFocused.Width(width).Height(height).Render(content)
+		return renderPane(stylePaneFocused, width, height, content)
 	}
 
 	// Write the search/context line before the station list.
@@ -195,7 +239,7 @@ func (m Model) renderListPane(width, height int) string {
 
 	for i := start; i < end; i++ {
 		s := list[i]
-		label := truncate(s.Name, innerW-3)
+		label := truncate(s.Name, innerW-5) // "  " prefix + optional " ★" marker
 		isFav := favorites.Contains(m.favorites, s)
 		isPlaying := m.nowPlaying != nil && (m.nowPlaying.UUID == s.UUID || m.nowPlaying.URL == s.URL)
 
@@ -220,7 +264,7 @@ func (m Model) renderListPane(width, height int) string {
 	if !m.searching {
 		paneStyle = stylePaneFocused
 	}
-	return paneStyle.Width(width).Height(height).Render(sb.String())
+	return renderPane(paneStyle, width, height, sb.String())
 }
 
 func (m Model) renderCategoryList(width, height, innerW int, searchLine string) string {
@@ -259,7 +303,7 @@ func (m Model) renderCategoryList(width, height, innerW int, searchLine string) 
 		sb.WriteString(line + "\n")
 	}
 
-	return stylePaneFocused.Width(width).Height(height).Render(sb.String())
+	return renderPane(stylePaneFocused, width, height, sb.String())
 }
 
 func favMarker(isFav bool) string {
@@ -277,14 +321,19 @@ func renderHelpContent(width int) string {
 	}
 	var sb strings.Builder
 
+	// Help titles render without the section style's bottom margin: on a 24-row
+	// terminal those four blank rows are the difference between showing the
+	// shortcut table and truncating it.
+	helpTitle := styleSectionTitle.MarginBottom(0)
 	section := func(title string) {
-		sb.WriteString("\n" + styleSectionTitle.Render(title) + "\n")
+		sb.WriteString(helpTitle.Render(title) + "\n")
 	}
 	keyW := 12
 	row := func(key, desc string) {
 		sb.WriteString(renderHelpRow(key, desc, keyW, width))
 	}
 
+	// Terminate the title's margin so it doesn't indent the first section.
 	sb.WriteString(styleSectionTitle.Render("radiogo — keyboard shortcuts") + "\n")
 
 	section("Navigation")
@@ -324,12 +373,6 @@ func renderHelpContent(width int) string {
 
 // renderInfoPane renders the right-hand station detail + now playing panel.
 func (m Model) renderInfoPane(width, height int) string {
-	if m.activeTab == tabHelp {
-		return stylePane.Width(width).Height(height).Render(
-			"\n" + styleHelp.Render("  Press Tab to return to Browse or Favorites."),
-		)
-	}
-
 	if m.isCategoryMode() {
 		return m.renderCategoryInfo(width, height)
 	}
@@ -338,7 +381,7 @@ func (m Model) renderInfoPane(width, height int) string {
 
 	sel := m.selectedStation()
 	if sel == nil {
-		return stylePane.Width(width).Height(height).Render("\n  No station selected.")
+		return renderPane(stylePane, width, height, "\n  No station selected.")
 	}
 
 	sb.WriteString(styleSectionTitle.Render(sel.Name) + "\n")
@@ -398,29 +441,64 @@ func (m Model) renderInfoPane(width, height int) string {
 		sb.WriteString(styleHelp.Render("Not playing") + "\n")
 	}
 
-	// Recently played section.
+	// Recently played section, budgeted to the space left in the pane: an
+	// unbounded list would grow the layout past the terminal height.
 	if len(m.recentHistory) > 0 {
-		sb.WriteString("\n" + styleDivider.Render(strings.Repeat("─", width-4)) + "\n")
-		sb.WriteString(styleHelp.Render("Recently played") + "\n")
-		lastEmittedStation := ""
-		for _, entry := range m.recentHistory {
-			ts := entry.Time.Format("15:04")
-			if entry.TrackTitle != "" {
-				sb.WriteString(styleInfoValue.Render("  " + ts + "  ♪ " + truncate(entry.TrackTitle, width-16)) + "\n")
-			} else if entry.StationName != "" && entry.StationName != lastEmittedStation {
-				sb.WriteString(styleInfoValue.Render("  " + ts + "  " + truncate(entry.StationName, width-14)) + "\n")
-				lastEmittedStation = entry.StationName
+		// Measure the *wrapped* height of what has already been written: a long
+		// line wraps inside the pane and silently consumes a row.
+		used := blockRows(sb.String(), width)
+		avail := height - used - 3 // blank line, divider, section header
+		if avail >= 1 {
+			lines, hidden := m.recentHistoryLines(width, avail)
+			// Only spend a row on the "…earlier" marker when an entry still
+			// fits beside it, otherwise the marker would replace the history
+			// it is meant to annotate.
+			showMarker := hidden > 0 && avail > 1
+			if showMarker {
+				lines, hidden = m.recentHistoryLines(width, avail-1)
+			}
+			if len(lines) > 0 {
+				sb.WriteString("\n" + styleDivider.Render(strings.Repeat("─", width-4)) + "\n")
+				sb.WriteString(styleHelp.Render("Recently played") + "\n")
+				sb.WriteString(strings.Join(lines, "\n") + "\n")
+				if showMarker && hidden > 0 {
+					sb.WriteString(styleHelp.Render(fmt.Sprintf("  +%d earlier", hidden)) + "\n")
+				}
 			}
 		}
 	}
 
-	return stylePane.Width(width).Height(height).Render(sb.String())
+	return renderPane(stylePane, width, height, sb.String())
+}
+
+// recentHistoryLines renders up to maxLines recently-played entries, collapsing
+// consecutive entries for the same station. It reports how many entries were
+// dropped so the caller can say so.
+func (m Model) recentHistoryLines(width, maxLines int) (lines []string, hidden int) {
+	if maxLines < 0 {
+		maxLines = 0
+	}
+	lastStation := ""
+	for _, entry := range m.recentHistory {
+		ts := entry.Time.Format("15:04")
+		switch {
+		case entry.TrackTitle != "":
+			lines = append(lines, styleInfoValue.Render("  "+ts+"  ♪ "+truncate(entry.TrackTitle, width-16)))
+		case entry.StationName != "" && entry.StationName != lastStation:
+			lines = append(lines, styleInfoValue.Render("  "+ts+"  "+truncate(entry.StationName, width-14)))
+			lastStation = entry.StationName
+		}
+	}
+	if len(lines) > maxLines {
+		return lines[:maxLines], len(lines) - maxLines
+	}
+	return lines, 0
 }
 
 func (m Model) renderCategoryInfo(width, height int) string {
 	idx := m.browseIndex
 	if idx < 0 || idx >= len(m.browseCategories) {
-		return stylePane.Width(width).Height(height).Render("\n  Select a category.")
+		return renderPane(stylePane, width, height, "\n  Select a category.")
 	}
 	cat := m.browseCategories[idx]
 
@@ -439,7 +517,7 @@ func (m Model) renderCategoryInfo(width, height int) string {
 
 	sb.WriteString("\n\n  Press Backspace to go back.")
 
-	return stylePane.Width(width).Height(height).Render(sb.String())
+	return renderPane(stylePane, width, height, sb.String())
 }
 
 func infoRow(label, value string) string {
@@ -478,9 +556,9 @@ func (m Model) renderStatusBar(width int) string {
 		if m.paused {
 			icon = "⏸"
 		}
-		parts = append(parts, styleStatusPlaying.Render(icon+" "+m.nowPlaying.Name))
+		parts = append(parts, styleStatusPlaying.Render(icon+" "+truncate(m.nowPlaying.Name, width-14)))
 		if m.trackTitle != "" {
-			parts = append(parts, styleStatusTrack.Render("  ♪ "+m.trackTitle))
+			parts = append(parts, styleStatusTrack.Render("  ♪ "+truncate(m.trackTitle, width/2)))
 		}
 		parts = append(parts, styleHelp.Render(fmt.Sprintf("  vol:%d%%", m.volume)))
 	} else {
@@ -488,6 +566,13 @@ func (m Model) renderStatusBar(width int) string {
 	}
 
 	content := strings.Join(parts, "")
+	// Drop trailing segments (volume, then track title) rather than let a long
+	// name push the bar past the terminal width and wrap onto an extra line.
+	for lipgloss.Width(content) > width-1 && len(parts) > 1 {
+		parts = parts[:len(parts)-1]
+		content = strings.Join(parts, "")
+	}
+
 	pad := width - lipgloss.Width(content)
 	if pad > 0 {
 		content += strings.Repeat(" ", pad)
@@ -496,9 +581,9 @@ func (m Model) renderStatusBar(width int) string {
 }
 
 // renderHelpBar renders the one-line key-hint footer.
-func (m Model) renderHelpBar(_ int) string {
+func (m Model) renderHelpBar(width int) string {
 	if m.activeTab == tabHelp {
-		return styleHelp.Render("  Tab  switch tab    q  quit")
+		return styleHelp.Render(truncate("  Tab  switch tab    q  quit", width))
 	}
 	hints := []string{
 		keys.Up.Help().Key + " " + keys.Down.Help().Key + " navigate",
@@ -521,7 +606,7 @@ func (m Model) renderHelpBar(_ int) string {
 		keys.VolUp.Help().Key+keys.VolDown.Help().Key+" vol",
 		keys.Quit.Help().Key+" quit",
 	)
-	return styleHelp.Render("  " + strings.Join(hints, "  "))
+	return styleHelp.Render(truncate("  "+strings.Join(hints, "  "), width))
 }
 
 // truncate shortens s to max runes, appending "…" if cut.
