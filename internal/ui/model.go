@@ -177,6 +177,7 @@ type Model struct {
 	saveErr    error // non-fatal: shown as inline banner
 	stateErr   error // non-fatal: shown as inline banner
 	playErr    error // non-fatal: shown in the status bar when playback dies
+	infoScroll int   // first visible row of the info pane
 	spinner    spinner.Model
 	stateDirty bool // true if state needs persistence (debounced)
 }
@@ -467,10 +468,18 @@ func (m *Model) currentFilterType() string {
 
 func (m *Model) setActiveIndex(i int) {
 	if m.activeTab == tabFavorites {
+		if m.favIndex == i {
+			return
+		}
 		m.favIndex = i
 	} else {
+		if m.browseIndex == i {
+			return
+		}
 		m.browseIndex = i
 	}
+	// A different station is in the info pane now: start it at the top.
+	m.infoScroll = 0
 }
 
 func (m *Model) selectedStation() *radio.Station {

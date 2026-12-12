@@ -210,6 +210,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case isKey(msg, keys.Tab):
 		m.activeTab = (m.activeTab + 1) % 3
+		m.infoScroll = 0
 		m.stateDirty = true
 		return m, persistStateDelayed()
 
@@ -237,6 +238,22 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.setActiveIndex(idx)
 		m.stateDirty = true
 		return m, persistStateDelayed()
+
+	case isKey(msg, keys.PaneUp):
+		m.scrollInfo(-1)
+		return m, nil
+
+	case isKey(msg, keys.PaneDown):
+		m.scrollInfo(1)
+		return m, nil
+
+	case isKey(msg, keys.PageUp):
+		m.scrollInfo(-m.infoPageSize())
+		return m, nil
+
+	case isKey(msg, keys.PageDown):
+		m.scrollInfo(m.infoPageSize())
+		return m, nil
 
 	case isKey(msg, keys.Enter):
 		if m.activeTab == tabHelp {
@@ -390,6 +407,17 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// scrollInfo moves the info pane viewport by delta rows, clamped to its content.
+func (m *Model) scrollInfo(delta int) {
+	m.infoScroll = clamp(m.infoScroll+delta, 0, m.infoScrollLimit())
+}
+
+// infoPageSize is roughly one info pane viewport, for pgup/pgdown.
+func (m Model) infoPageSize() int {
+	_, _, innerH := m.paneSizes()
+	return max(innerH-2, 1)
+}
+
 // quitNow persists the current state, stops playback and exits.
 func (m Model) quitNow() (tea.Model, tea.Cmd) {
 	if err := appstate.Save(m.stateSnapshot()); err != nil {
@@ -412,6 +440,7 @@ func (m *Model) playSelected() tea.Cmd {
 	m.trackTitle = ""
 	m.paused = false
 	m.playErr = nil // a fresh start clears the previous failure
+	m.infoScroll = 0
 	m.recordHistory(time.Now(), station.Name, "")
 
 	err := m.player.Play(

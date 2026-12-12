@@ -17,6 +17,11 @@ type keyMap struct {
 	Escape   key.Binding
 	Back     key.Binding
 	Category key.Binding
+	// Info pane scrolling
+	PaneUp   key.Binding
+	PaneDown key.Binding
+	PageUp   key.Binding
+	PageDown key.Binding
 }
 
 var keys = keyMap{
@@ -75,5 +80,21 @@ var keys = keyMap{
 	Category: key.NewBinding(
 		key.WithKeys("c"),
 		key.WithHelp("c", "categories"),
+	),
+	PaneUp: key.NewBinding(
+		key.WithKeys("["),
+		key.WithHelp("[", "scroll info up"),
+	),
+	PaneDown: key.NewBinding(
+		key.WithKeys("]"),
+		key.WithHelp("]", "scroll info down"),
+	),
+	PageUp: key.NewBinding(
+		key.WithKeys("pgup"),
+		key.WithHelp("pgup", "scroll info a page up"),
+	),
+	PageDown: key.NewBinding(
+		key.WithKeys("pgdown"),
+		key.WithHelp("pgdown", "scroll info a page down"),
 	),
 }

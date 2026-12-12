@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/rjbudzynski/radiogo/internal/radio"
@@ -191,14 +192,32 @@ func TestView_HelpTabUsesFullWidth(t *testing.T) {
 	}
 }
 
-// The shortcut table must be readable on a standard 24-row terminal.
+// The shortcut table must be reachable on a standard 24-row terminal, and the
+// pane must say that more is below.
 func TestView_HelpTabShowsShortcutTableAt24Rows(t *testing.T) {
 	m := fullModel(t, 80, 24, tabHelp)
 	v := m.View()
-	for _, want := range []string{"Navigation", "Playback", "Stations", "Enter", "toggle favorite"} {
+	for _, want := range []string{"Navigation", "Playback", "↓ more"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("help at 80x24 is missing %q", want)
 		}
+	}
+}
+
+// Scrolling reaches the rest of the help page instead of clipping it away.
+func TestView_HelpTabScrollsToTheEnd(t *testing.T) {
+	m := fullModel(t, 80, 24, tabHelp)
+	for range 10 {
+		m = updatedModel(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("]")})
+	}
+	v := m.View()
+	for _, want := range []string{"Stations", "toggle favorite", "quit"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("after scrolling, help is missing %q:\n%s", want, v)
+		}
+	}
+	if !strings.Contains(v, "↑ more") {
+		t.Errorf("scrolled help should mark the content above:\n%s", v)
 	}
 }
 
@@ -219,8 +238,65 @@ func TestView_HelpTabCompleteOnTallTerminal(t *testing.T) {
 // A clipped history must say so rather than silently dropping entries.
 func TestView_FullHistoryIsMarkedWhenClipped(t *testing.T) {
 	m := fullModel(t, 100, 24, tabBrowse)
-	if v := m.View(); !strings.Contains(v, "earlier") && !strings.Contains(v, "… more") {
-		t.Fatalf("expected a truncation marker for the clipped history:\n%s", v)
+	if v := m.View(); !strings.Contains(v, "↓ more") {
+		t.Fatalf("expected a scroll marker for the clipped history:\n%s", v)
+	}
+}
+
+// Scrolling the info pane reaches the oldest entry, which used to be dropped.
+func TestView_InfoPaneScrollsToOldestHistoryEntry(t *testing.T) {
+	m := fullModel(t, 80, 24, tabBrowse)
+	if v := m.View(); !strings.Contains(v, "↓ more") {
+		t.Fatalf("expected a scroll marker at 80x24:\n%s", v)
+	}
+
+	for range 30 {
+		m = updatedModel(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("]")})
+	}
+
+	v := m.View()
+	if !strings.Contains(v, "Track number 0") {
+		t.Fatalf("scrolling did not reach the oldest entry:\n%s", v)
+	}
+	if strings.Contains(v, "↓ more") {
+		t.Errorf("no content should remain below at the end of the list:\n%s", v)
+	}
+	if !strings.Contains(v, "↑ more") {
+		t.Errorf("expected a marker for content above:\n%s", v)
+	}
+}
+
+// The scroll offset is clamped, so extra presses cannot scroll into blankness.
+func TestView_InfoScrollIsClamped(t *testing.T) {
+	m := fullModel(t, 80, 24, tabBrowse)
+	for range 50 {
+		m = updatedModel(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("]")})
+	}
+	if m.infoScroll != m.infoScrollLimit() {
+		t.Fatalf("infoScroll = %d, want the limit %d", m.infoScroll, m.infoScrollLimit())
+	}
+	for range 50 {
+		m = updatedModel(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("[")})
+	}
+	if m.infoScroll != 0 {
+		t.Fatalf("infoScroll = %d, want 0 after scrolling back", m.infoScroll)
+	}
+}
+
+// Moving to another station starts its info pane at the top again.
+func TestInfoScroll_ResetsWhenSelectionChanges(t *testing.T) {
+	m := fullModel(t, 80, 24, tabBrowse)
+	m.browseStations = append(m.browseStations, m.browseStations[0])
+	m.browseIndex = 0
+
+	m = updatedModel(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("]")})
+	if m.infoScroll == 0 {
+		t.Fatal("expected the info pane to scroll")
+	}
+
+	m = updatedModel(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("j")})
+	if m.infoScroll != 0 {
+		t.Fatalf("infoScroll = %d, want 0 after moving the selection", m.infoScroll)
 	}
 }
 

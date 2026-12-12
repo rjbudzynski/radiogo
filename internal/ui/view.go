@@ -14,17 +14,11 @@ func (m Model) View() string {
 		return ""
 	}
 
-	totalHeight := m.height
-	statusBarHeight := 2 // status line + help line
-	tabBarHeight := 1
-	innerHeight := totalHeight - statusBarHeight - tabBarHeight - 2 // border top+bottom
-
 	// Pane widths (left ~40%, right ~60%). lipgloss applies Width() to the
 	// content box and adds the border outside it, so knock the borders off
 	// here — otherwise the frame is three columns wider than the terminal and
 	// every pane line wraps.
-	leftWidth := max(m.width*40/100-2, 1)
-	rightWidth := max(m.width-m.width*40/100-3, 1)
+	leftWidth, rightWidth, innerHeight := m.paneSizes()
 
 	tabBar := m.renderTabBar(m.width)
 	statusBar := m.renderStatusBar(m.width)
@@ -34,8 +28,8 @@ func (m Model) View() string {
 	if m.activeTab == tabHelp {
 		// The help page gets the full width: in the narrow list pane it wraps
 		// so heavily that most of it would be clipped away.
-		helpWidth := max(m.width-3, 1)
-		mainRow = renderPane(stylePane, helpWidth, innerHeight, renderHelpContent(helpWidth))
+		helpWidth, helpContent := m.scrollContent()
+		mainRow = renderScrolledPane(stylePane, helpWidth, innerHeight, helpContent, m.infoScroll)
 	} else {
 		mainRow = lipgloss.JoinHorizontal(lipgloss.Top,
 			m.renderListPane(leftWidth, innerHeight),
@@ -69,6 +63,35 @@ func renderPane(style lipgloss.Style, width, height int, content string) string 
 func blockRows(content string, width int) int {
 	trimmed := strings.TrimSuffix(content, "\n")
 	return strings.Count(lipgloss.NewStyle().Width(width).Render(trimmed), "\n") + 1
+}
+
+// paneSizes returns the panes' content boxes for the current terminal size.
+// View and the info-pane scroll limit both derive from here, so the layout maths
+// lives in one place.
+func (m Model) paneSizes() (leftW, rightW, innerH int) {
+	leftW = max(m.width*40/100-2, 1)
+	rightW = max(m.width-m.width*40/100-3, 1)
+	innerH = max(m.height-5, 1)
+	return leftW, rightW, innerH
+}
+
+// infoScrollLimit returns the largest useful scroll offset for the scrollable
+// pane in the current tab.
+func (m Model) infoScrollLimit() int {
+	width, content := m.scrollContent()
+	_, _, innerH := m.paneSizes()
+	return max(blockRows(content, width)-innerH, 0)
+}
+
+// scrollContent returns the width and content of the scrollable pane for the
+// current tab: the help page spans the frame, otherwise it is the info pane.
+func (m Model) scrollContent() (width int, content string) {
+	if m.activeTab == tabHelp {
+		width = max(m.width-3, 1)
+		return width, renderHelpContent(width)
+	}
+	_, rightW, _ := m.paneSizes()
+	return rightW, m.infoContent(rightW)
 }
 
 // clipLines keeps at most max lines, replacing the last visible line with a
@@ -342,6 +365,8 @@ func renderHelpContent(width int) string {
 	row("Tab", "cycle tabs: Browse → Favorites → Help")
 	row("Backspace", "back (browse categories)")
 	row("Esc", "cancel search edit")
+	row("[ / ]", "scroll the info pane")
+	row("PgUp / PgDn", "scroll a page at a time")
 
 	section("Playback")
 	row("Enter", "play selected station")
@@ -373,16 +398,55 @@ func renderHelpContent(width int) string {
 
 // renderInfoPane renders the right-hand station detail + now playing panel.
 func (m Model) renderInfoPane(width, height int) string {
-	if m.isCategoryMode() {
-		return m.renderCategoryInfo(width, height)
+	return renderScrolledPane(stylePane, width, height, m.infoContent(width), m.infoScroll)
+}
+
+// renderScrolledPane renders content inside a bordered pane whose content box is
+// width x height, scrolled down by scroll rows. Content above and below the
+// viewport is marked, so the pane never hides anything silently.
+func renderScrolledPane(style lipgloss.Style, width, height int, content string, scroll int) string {
+	wrapped := lipgloss.NewStyle().Width(width).Render(strings.TrimSuffix(content, "\n"))
+	lines := strings.Split(wrapped, "\n")
+	rows := len(lines)
+
+	if height < 1 {
+		height = 1
+	}
+	scroll = clamp(scroll, 0, max(rows-height, 0))
+
+	end := min(scroll+height, rows)
+	visible := append([]string{}, lines[scroll:end]...)
+	for len(visible) < height {
+		visible = append(visible, "")
 	}
 
-	var sb strings.Builder
+	// Repurpose the edge rows for the scroll markers; a 1-row box has none.
+	if height >= 2 {
+		if scroll > 0 {
+			visible[0] = styleHelp.Render("  ↑ more (press [)")
+		}
+		if end < rows {
+			visible[height-1] = styleHelp.Render("  ↓ more (press ])")
+		}
+	}
+
+	return style.Width(width).Height(height).Render(strings.Join(visible, "\n"))
+}
+
+// infoContent builds the whole right-hand pane: station details, now playing and
+// the complete recently-played list. The pane scrolls, so nothing is dropped
+// here.
+func (m Model) infoContent(width int) string {
+	if m.isCategoryMode() {
+		return m.categoryInfoContent(width)
+	}
 
 	sel := m.selectedStation()
 	if sel == nil {
-		return renderPane(stylePane, width, height, "\n  No station selected.")
+		return "\n  No station selected."
 	}
+
+	var sb strings.Builder
 
 	sb.WriteString(styleSectionTitle.Render(sel.Name) + "\n")
 	sb.WriteString(infoRow("Country", sel.Country))
@@ -441,44 +505,22 @@ func (m Model) renderInfoPane(width, height int) string {
 		sb.WriteString(styleHelp.Render("Not playing") + "\n")
 	}
 
-	// Recently played section, budgeted to the space left in the pane: an
-	// unbounded list would grow the layout past the terminal height.
-	if len(m.recentHistory) > 0 {
-		// Measure the *wrapped* height of what has already been written: a long
-		// line wraps inside the pane and silently consumes a row.
-		used := blockRows(sb.String(), width)
-		avail := height - used - 3 // blank line, divider, section header
-		if avail >= 1 {
-			lines, hidden := m.recentHistoryLines(width, avail)
-			// Only spend a row on the "…earlier" marker when an entry still
-			// fits beside it, otherwise the marker would replace the history
-			// it is meant to annotate.
-			showMarker := hidden > 0 && avail > 1
-			if showMarker {
-				lines, hidden = m.recentHistoryLines(width, avail-1)
-			}
-			if len(lines) > 0 {
-				sb.WriteString("\n" + styleDivider.Render(strings.Repeat("─", width-4)) + "\n")
-				sb.WriteString(styleHelp.Render("Recently played") + "\n")
-				sb.WriteString(strings.Join(lines, "\n") + "\n")
-				if showMarker && hidden > 0 {
-					sb.WriteString(styleHelp.Render(fmt.Sprintf("  +%d earlier", hidden)) + "\n")
-				}
-			}
-		}
+	// Recently played section. The full list is emitted: the pane scrolls, so
+	// older entries stay reachable instead of being silently dropped.
+	if lines := m.recentHistoryLines(width); len(lines) > 0 {
+		sb.WriteString("\n" + styleDivider.Render(strings.Repeat("─", width-4)) + "\n")
+		sb.WriteString(styleHelp.Render("Recently played") + "\n")
+		sb.WriteString(strings.Join(lines, "\n") + "\n")
 	}
 
-	return renderPane(stylePane, width, height, sb.String())
+	return sb.String()
 }
 
-// recentHistoryLines renders up to maxLines recently-played entries, collapsing
-// consecutive entries for the same station. It reports how many entries were
-// dropped so the caller can say so.
-func (m Model) recentHistoryLines(width, maxLines int) (lines []string, hidden int) {
-	if maxLines < 0 {
-		maxLines = 0
-	}
+// recentHistoryLines renders every recently-played entry, collapsing consecutive
+// entries for the same station.
+func (m Model) recentHistoryLines(width int) []string {
 	lastStation := ""
+	var lines []string
 	for _, entry := range m.recentHistory {
 		ts := entry.Time.Format("15:04")
 		switch {
@@ -489,16 +531,13 @@ func (m Model) recentHistoryLines(width, maxLines int) (lines []string, hidden i
 			lastStation = entry.StationName
 		}
 	}
-	if len(lines) > maxLines {
-		return lines[:maxLines], len(lines) - maxLines
-	}
-	return lines, 0
+	return lines
 }
 
-func (m Model) renderCategoryInfo(width, height int) string {
+func (m Model) categoryInfoContent(width int) string {
 	idx := m.browseIndex
 	if idx < 0 || idx >= len(m.browseCategories) {
-		return renderPane(stylePane, width, height, "\n  Select a category.")
+		return "\n  Select a category."
 	}
 	cat := m.browseCategories[idx]
 
@@ -517,7 +556,7 @@ func (m Model) renderCategoryInfo(width, height int) string {
 
 	sb.WriteString("\n\n  Press Backspace to go back.")
 
-	return renderPane(stylePane, width, height, sb.String())
+	return sb.String()
 }
 
 func infoRow(label, value string) string {
@@ -599,6 +638,9 @@ func (m Model) renderHelpBar(width int) string {
 		if len(m.browseHistory) > 0 {
 			hints = append(hints, keys.Back.Help().Key+" back")
 		}
+	}
+	if m.infoScrollLimit() > 0 {
+		hints = append(hints, keys.PaneUp.Help().Key+keys.PaneDown.Help().Key+" scroll")
 	}
 	hints = append(hints,
 		keys.Tab.Help().Key+" tab",
