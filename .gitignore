@@ -6,5 +6,11 @@
 # Build
 radiogo
 
+# macOS
+.DS_Store
+
+# Editor / agent scratch
+*.orig
+
 # Project-specific
 conductor/
