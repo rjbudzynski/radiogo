@@ -10,12 +10,12 @@ func TestParseArgs_Help(t *testing.T) {
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 
-	showHelp, err := parseArgs([]string{"--help"}, &stdout, &stderr)
+	action, err := parseArgs([]string{"--help"}, &stdout, &stderr)
 	if err != nil {
 		t.Fatalf("parseArgs returned error: %v", err)
 	}
-	if !showHelp {
-		t.Fatal("showHelp = false, want true")
+	if action != actionHelp {
+		t.Fatalf("action = %v, want actionHelp", action)
 	}
 	if stderr.Len() != 0 {
 		t.Fatalf("stderr = %q, want empty", stderr.String())
@@ -25,16 +25,37 @@ func TestParseArgs_Help(t *testing.T) {
 	}
 }
 
+func TestParseArgs_Version(t *testing.T) {
+	for _, arg := range []string{"--version", "-V"} {
+		var stdout bytes.Buffer
+		var stderr bytes.Buffer
+
+		action, err := parseArgs([]string{arg}, &stdout, &stderr)
+		if err != nil {
+			t.Fatalf("%s: parseArgs returned error: %v", arg, err)
+		}
+		if action != actionVersion {
+			t.Fatalf("%s: action = %v, want actionVersion", arg, action)
+		}
+		if stderr.Len() != 0 {
+			t.Fatalf("%s: stderr = %q, want empty", arg, stderr.String())
+		}
+		if out := stdout.String(); !strings.HasPrefix(out, "radiogo ") {
+			t.Fatalf("%s: stdout = %q, want a radiogo version line", arg, out)
+		}
+	}
+}
+
 func TestParseArgs_UnknownFlag(t *testing.T) {
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 
-	showHelp, err := parseArgs([]string{"--unknown"}, &stdout, &stderr)
+	action, err := parseArgs([]string{"--unknown"}, &stdout, &stderr)
 	if err == nil {
 		t.Fatal("parseArgs error = nil, want error")
 	}
-	if showHelp {
-		t.Fatal("showHelp = true, want false")
+	if action != actionRun {
+		t.Fatalf("action = %v, want actionRun", action)
 	}
 	if stdout.Len() != 0 {
 		t.Fatalf("stdout = %q, want empty", stdout.String())
