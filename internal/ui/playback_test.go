@@ -4,7 +4,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -263,30 +262,47 @@ func TestMetaUpdateMsg_IgnoresEmptyTitle(t *testing.T) {
 	}
 }
 
-// One visit to a station is one row: the first title folds into the row the
-// play created rather than adding a second one.
-func TestMetaUpdateMsg_FoldsFirstTitleIntoVisit(t *testing.T) {
+// A track title becomes its own history row, and the track playing now is not
+// repeated in the list below it.
+func TestMetaUpdateMsg_RecordsTrackRow(t *testing.T) {
 	m, _ := spyModel()
 	name := m.browseStations[0].Name
 	m.nowPlaying = &m.browseStations[0]
-	m.recordHistory(time.Now(), name, "")
+	m.recordStationSwitch(name)
 
 	updated, _ := m.Update(metaUpdateMsg{title: "First - Song"})
 	got := updated.(Model)
-	if n := len(got.recentHistory); n != 1 {
-		t.Fatalf("history = %d entries after the first title, want 1", n)
+	if n := len(got.recentHistory); n != 2 {
+		t.Fatalf("history = %d entries, want the switch plus one track", n)
 	}
 	if got.recentHistory[0].TrackTitle != "First - Song" {
-		t.Errorf("entry title = %q, want the folded title", got.recentHistory[0].TrackTitle)
+		t.Fatalf("newest = %+v, want the track row", got.recentHistory[0])
+	}
+
+	// The pane shows the track above, so the list must not repeat it.
+	got.width, got.height = 120, 40
+	lines := got.recentHistoryLines(80)
+	for _, line := range lines {
+		if strings.Contains(line, "♪ First - Song") {
+			t.Errorf("history repeats the now-playing track: %q", line)
+		}
 	}
 
 	updated, _ = got.Update(metaUpdateMsg{title: "Second - Song"})
 	got = updated.(Model)
-	if n := len(got.recentHistory); n != 2 {
-		t.Fatalf("history = %d entries after a second track, want 2", n)
-	}
 	if got.recentHistory[0].TrackTitle != "Second - Song" {
-		t.Errorf("newest entry = %q, want the new track", got.recentHistory[0].TrackTitle)
+		t.Fatalf("newest = %+v, want the new track", got.recentHistory[0])
+	}
+	// The previous track is now history and must be listed.
+	lines = got.recentHistoryLines(80)
+	found := false
+	for _, line := range lines {
+		if strings.Contains(line, "♪ First - Song") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("previous track missing from the history: %v", lines)
 	}
 }
 

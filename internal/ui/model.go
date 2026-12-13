@@ -637,30 +637,41 @@ func normalizeTab(tab int) int {
 	return tab
 }
 
-// recordHistory prepends a playback entry and caps the slice at 10.
+// recentHistoryLimit bounds the stored history. It is larger than any pane so
+// the list always fills the space available on tall terminals.
+const recentHistoryLimit = 30
+
+// recordHistory prepends a playback entry, keeping the newest entries only.
 func (m *Model) recordHistory(t time.Time, stationName, trackTitle string) {
 	m.recentHistory = append(
 		[]recentEntry{{Time: t, StationName: stationName, TrackTitle: trackTitle}},
 		m.recentHistory...,
 	)
-	if len(m.recentHistory) > 10 {
-		m.recentHistory = m.recentHistory[:10]
+	if len(m.recentHistory) > recentHistoryLimit {
+		m.recentHistory = m.recentHistory[:recentHistoryLimit]
 	}
 	m.stateDirty = true
 }
 
-// recordTrack records a track title for the playing station. The first title
-// of a visit folds into the row that starting the station created, so a visit is
-// one row instead of a bare station row plus a track row; later tracks prepend
-// their own row.
+// recordTrack notes a track title for the station that is playing. mpv repeats
+// the same title while a track lasts, so a repeat of the newest title is
+// ignored rather than filling the history with duplicates.
 func (m *Model) recordTrack(stationName, title string) {
 	if n := len(m.recentHistory); n > 0 {
 		newest := m.recentHistory[0]
-		if newest.StationName == stationName && newest.TrackTitle == "" {
-			m.recentHistory[0].TrackTitle = title
-			m.stateDirty = true
+		if newest.StationName == stationName && newest.TrackTitle == title {
 			return
 		}
 	}
 	m.recordHistory(time.Now(), stationName, title)
+}
+
+// recordStationSwitch notes that playback moved to stationName, so the history
+// can show where a run of tracks came from. Starting the station already at the
+// top is not a switch: replaying it adds no row.
+func (m *Model) recordStationSwitch(stationName string) {
+	if n := len(m.recentHistory); n > 0 && m.recentHistory[0].StationName == stationName {
+		return
+	}
+	m.recordHistory(time.Now(), stationName, "")
 }

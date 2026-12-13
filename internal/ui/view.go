@@ -516,22 +516,35 @@ func (m Model) infoContent(width int) string {
 	return sb.String()
 }
 
-// recentHistoryLines renders every recently-played entry, collapsing consecutive
-// entries for the same station.
+// recentHistoryLines renders the history newest first: tracks as "♪ title" and
+// station changes as "→ station", filling as many rows as the pane can show.
+// The track playing right now is omitted because the now-playing block above
+// already shows it.
 func (m Model) recentHistoryLines(width int) []string {
-	lastStation := ""
 	var lines []string
+	shownCurrent := false
 	for _, entry := range m.recentHistory {
 		ts := entry.Time.Format("15:04")
-		switch {
-		case entry.TrackTitle != "":
-			lines = append(lines, styleInfoValue.Render("  "+ts+"  ♪ "+truncate(entry.TrackTitle, width-16)))
-		case entry.StationName != "" && entry.StationName != lastStation:
-			lines = append(lines, styleInfoValue.Render("  "+ts+"  "+truncate(entry.StationName, width-14)))
-			lastStation = entry.StationName
+		if entry.TrackTitle == "" {
+			if entry.StationName == "" {
+				continue
+			}
+			lines = append(lines, styleHelp.Render("  "+ts+"  → "+truncate(entry.StationName, width-14)))
+			continue
 		}
+		if !shownCurrent && m.isNowPlayingEntry(entry) {
+			shownCurrent = true
+			continue
+		}
+		lines = append(lines, styleInfoValue.Render("  "+ts+"  ♪ "+truncate(entry.TrackTitle, width-16)))
 	}
 	return lines
+}
+
+// isNowPlayingEntry reports whether entry describes the track playing right now.
+func (m Model) isNowPlayingEntry(entry recentEntry) bool {
+	return m.nowPlaying != nil && m.trackTitle != "" &&
+		entry.StationName == m.nowPlaying.Name && entry.TrackTitle == m.trackTitle
 }
 
 func (m Model) categoryInfoContent(width int) string {

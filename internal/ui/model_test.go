@@ -411,30 +411,68 @@ func TestRecordHistory_AddsEntry(t *testing.T) {
 	}
 }
 
-func TestRecordHistory_CapsAtTen(t *testing.T) {
+func TestRecordHistory_CapsAtLimit(t *testing.T) {
 	m := baseModel()
 	now := time.Now()
-	for i := range 15 {
+	for i := range recentHistoryLimit + 5 {
 		m.recordHistory(now, fmt.Sprintf("S%d", i), fmt.Sprintf("T%d", i))
 	}
-	if len(m.recentHistory) != 10 {
-		t.Fatalf("len = %d, want 10", len(m.recentHistory))
+	if len(m.recentHistory) != recentHistoryLimit {
+		t.Fatalf("len = %d, want %d", len(m.recentHistory), recentHistoryLimit)
 	}
-	if m.recentHistory[0].StationName != "S14" {
-		t.Fatalf("newest = %q, want S14", m.recentHistory[0].StationName)
+	newest := fmt.Sprintf("S%d", recentHistoryLimit+4)
+	if m.recentHistory[0].StationName != newest {
+		t.Fatalf("newest = %q, want %q", m.recentHistory[0].StationName, newest)
 	}
-	if m.recentHistory[9].StationName != "S5" {
-		t.Fatalf("oldest = %q, want S5", m.recentHistory[9].StationName)
+	oldest := fmt.Sprintf("S%d", 5)
+	if m.recentHistory[recentHistoryLimit-1].StationName != oldest {
+		t.Fatalf("oldest = %q, want %q", m.recentHistory[recentHistoryLimit-1].StationName, oldest)
 	}
 }
 
-func TestRecordHistory_NoDedup(t *testing.T) {
+// One switch row per change of station; replaying the station already at the top
+// is not a switch.
+func TestRecordStationSwitch(t *testing.T) {
 	m := baseModel()
-	now := time.Now()
-	m.recordHistory(now, "Jazz FM", "Take Five")
-	m.recordHistory(now, "Jazz FM", "Take Five")
-	if len(m.recentHistory) != 2 {
-		t.Fatalf("len = %d, want 2 (no dedup)", len(m.recentHistory))
+
+	m.recordStationSwitch("Jazz FM")
+	if n := len(m.recentHistory); n != 1 {
+		t.Fatalf("history = %d entries, want 1", n)
+	}
+	if e := m.recentHistory[0]; e.StationName != "Jazz FM" || e.TrackTitle != "" {
+		t.Fatalf("entry = %+v, want a Jazz FM switch", e)
+	}
+
+	m.recordStationSwitch("Jazz FM")
+	if n := len(m.recentHistory); n != 1 {
+		t.Errorf("replaying the same station added a row: %d entries", n)
+	}
+
+	m.recordStationSwitch("Rock FM")
+	if n := len(m.recentHistory); n != 2 {
+		t.Fatalf("history = %d entries, want 2 after a real switch", n)
+	}
+	if e := m.recentHistory[0]; e.StationName != "Rock FM" {
+		t.Errorf("newest = %+v, want the Rock FM switch", e)
+	}
+}
+
+// Each new track gets its own row; mpv repeating the same title does not.
+func TestRecordTrack(t *testing.T) {
+	m := baseModel()
+
+	m.recordTrack("Jazz FM", "Take Five")
+	m.recordTrack("Jazz FM", "Take Five") // same title still playing
+	if n := len(m.recentHistory); n != 1 {
+		t.Fatalf("history = %d entries, want 1 (repeat ignored)", n)
+	}
+
+	m.recordTrack("Jazz FM", "So What")
+	if n := len(m.recentHistory); n != 2 {
+		t.Fatalf("history = %d entries, want 2", n)
+	}
+	if e := m.recentHistory[0]; e.TrackTitle != "So What" || e.StationName != "Jazz FM" {
+		t.Fatalf("newest = %+v, want So What on Jazz FM", e)
 	}
 }
 

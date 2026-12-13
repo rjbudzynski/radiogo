@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
-	"time"
 
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
@@ -453,7 +452,7 @@ func (m *Model) playSelected() tea.Cmd {
 	m.paused = false
 	m.playErr = nil // a fresh start clears the previous failure
 	m.infoScroll = 0
-	m.recordHistory(time.Now(), station.Name, "")
+	m.recordStationSwitch(station.Name)
 
 	err := m.player.Play(
 		station,
