@@ -3,6 +3,7 @@ package ui
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -427,6 +428,60 @@ func TestRecordHistory_CapsAtLimit(t *testing.T) {
 	oldest := fmt.Sprintf("S%d", 5)
 	if m.recentHistory[recentHistoryLimit-1].StationName != oldest {
 		t.Fatalf("oldest = %q, want %q", m.recentHistory[recentHistoryLimit-1].StationName, oldest)
+	}
+}
+
+// A station announcing itself between songs is not a track.
+func TestStationBanner(t *testing.T) {
+	cases := []struct {
+		title, station string
+		want           bool
+	}{
+		// The real case: the banner drops the quality suffix.
+		{"Radio Nowy Świat - Pion i poziom!", "Radio Nowy Świat 256k", true},
+		{"RADIO NOWY ŚWIAT", "Radio Nowy Świat 256k", true},
+		{"Jazz24 - Late Night Jazz", "Jazz24", true},
+		// Real tracks that must survive.
+		{"Satya - KRAJOBRAZ WOJNY", "Radio Nowy Świat 256k", false},
+		{"Sweet Relief & Lady Blackbird - Use Me", "Radio Nowy Świat 256k", false},
+		{"Chet Baker - Almost Blue", "Jazz24", false},
+		// A short station name must not swallow tracks by a similar artist.
+		{"Radiohead - Creep", "Radio", false},
+		{"", "Radio Nowy Świat 256k", false},
+		{"Some Track", "", false},
+	}
+	for _, c := range cases {
+		if got := stationBanner(c.title, c.station); got != c.want {
+			t.Errorf("stationBanner(%q, %q) = %v, want %v", c.title, c.station, got, c.want)
+		}
+	}
+}
+
+func TestRecordTrack_SkipsStationBanner(t *testing.T) {
+	m := baseModel()
+	m.recordTrack("Radio Nowy Świat 256k", "Radio Nowy Świat - Pion i poziom!")
+	if n := len(m.recentHistory); n != 0 {
+		t.Fatalf("history = %d entries, want 0 for a station banner", n)
+	}
+	m.recordTrack("Radio Nowy Świat 256k", "Satya - KRAJOBRAZ WOJNY")
+	if n := len(m.recentHistory); n != 1 {
+		t.Fatalf("history = %d entries, want 1 for a real track", n)
+	}
+}
+
+// Banners already stored by an older build must not reappear either.
+func TestRecentHistoryLines_HidesStoredBanner(t *testing.T) {
+	m := baseModel()
+	now := time.Now()
+	m.recordHistory(now, "Radio Nowy Świat 256k", "Sweet Relief & Lady Blackbird - Use Me")
+	m.recordHistory(now, "Radio Nowy Świat 256k", "Radio Nowy Świat - Pion i poziom!")
+
+	lines := m.recentHistoryLines(80)
+	if len(lines) != 1 {
+		t.Fatalf("lines = %d, want only the real track: %v", len(lines), lines)
+	}
+	if !strings.Contains(lines[0], "Use Me") {
+		t.Fatalf("kept the wrong row: %q", lines[0])
 	}
 }
 

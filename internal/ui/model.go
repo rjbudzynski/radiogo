@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/bubbles/textinput"
@@ -655,8 +657,12 @@ func (m *Model) recordHistory(t time.Time, stationName, trackTitle string) {
 
 // recordTrack notes a track title for the station that is playing. mpv repeats
 // the same title while a track lasts, so a repeat of the newest title is
-// ignored rather than filling the history with duplicates.
+// ignored rather than filling the history with duplicates. A station
+// broadcasting its own name between songs is not a track either.
 func (m *Model) recordTrack(stationName, title string) {
+	if stationBanner(title, stationName) {
+		return
+	}
 	if n := len(m.recentHistory); n > 0 {
 		newest := m.recentHistory[0]
 		if newest.StationName == stationName && newest.TrackTitle == title {
@@ -664,6 +670,42 @@ func (m *Model) recordTrack(stationName, title string) {
 		}
 	}
 	m.recordHistory(time.Now(), stationName, title)
+}
+
+// stationBanner reports whether title is the station naming itself rather than a
+// track. Between songs stations send a banner as their ICY title — "Radio Nowy
+// Świat - Pion i poziom!" on "Radio Nowy Świat 256k" — which would otherwise put
+// a line naming the station between every pair of tracks.
+func stationBanner(title, stationName string) bool {
+	t, s := foldForMatch(title), foldForMatch(stationName)
+	if t == "" || s == "" {
+		return false
+	}
+	// The title opens with the station's name.
+	if len(s) >= 6 && strings.HasPrefix(t, s) {
+		return true
+	}
+	// ...or shares most of its opening with it, which is how a banner reads when
+	// the station name carries a suffix the banner drops ("… 256k" vs "… - Pion
+	// i poziom!"). Guarded so short names cannot swallow real tracks.
+	common := 0
+	for common < len(t) && common < len(s) && t[common] == s[common] {
+		common++
+	}
+	shorter := min(len(t), len(s))
+	return common >= 8 && common*5 >= shorter*3
+}
+
+// foldForMatch lowercases and drops everything that is not a letter or digit, so
+// "Radio Nowy Świat 256k" and "RADIO NOWY ŚWIAT" compare equal up to the noise.
+func foldForMatch(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(s) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 // recordStationSwitch notes that playback moved to stationName, so the history

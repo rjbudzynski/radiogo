@@ -532,6 +532,11 @@ func (m Model) recentHistoryLines(width int) []string {
 			lines = append(lines, styleHelp.Render("  "+ts+"  → "+truncate(entry.StationName, width-14)))
 			continue
 		}
+		// Entries stored before banners were filtered out still name the station
+		// here; they are not tracks and must not reappear in the list.
+		if stationBanner(entry.TrackTitle, entry.StationName) {
+			continue
+		}
 		if !shownCurrent && m.isNowPlayingEntry(entry) {
 			shownCurrent = true
 			continue
